@@ -69,7 +69,8 @@ AP_LEVELS_PLAYED = 0x7FEEE0
 AP_LEVELS_PLAYED_SIZE = 7
 
 # ---- Vanilla WRAM: where we are -----------------------------------------------------------------
-DIFFICULTY = 0x7E0018          # 0 Easy, 1 Normal, 3 Hard (Not used, set by the game)
+DIFFICULTY = 0x7E0018          # 0 Easy, 1 Normal, 3 Hard (set by the game; read only, for the in-game Tracker counts)
+DIFFICULTY_HARD = 3
 STAGE_INDEX = 0x7E02AB         # 0 Treetops .. 4 Snowy Valley, 6 Pete's Castle (5 never occurs, Pete's Castle skips to 6 for some reason)
 LEVEL_INDEX = 0x7E02AC
 AREA = 0x7E02AD

@@ -31,7 +31,7 @@ from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 from NetUtils import ClientStatus
 from worlds.AutoSNIClient import SNIClient
 
-from . import Messages, Ram, RomData, TrackerData
+from . import Messages, Ram, RomData, TrackerData, gui
 from .data import items_data
 from .data.items_data import STARTING_ID
 from .data.locations_data import LOCATIONS
@@ -102,11 +102,12 @@ def detectable_ids() -> Set[int]:
 class Memory:
     # The WRAM of one poll, addressed by CPU address ($7E....). "set" stages a write and updates the view, so
     # several effects in one poll see each other's results. "writes()"" returns the staged bytes as SNI runs.
-    def __init__(self, block: bytes, boss_flag: int, ap_block: bytes):
+    def __init__(self, block: bytes, boss_flag: int, ap_block: bytes, difficulty: int = Ram.DIFFICULTY_HARD):
         if len(block) != BLOCK_LENGTH or len(ap_block) != Ram.AP_BLOCK_SIZE:
             raise ValueError("unexpected read size")
         self._block = bytearray(block)
         self._boss = boss_flag
+        self._difficulty = difficulty
         self._ap = bytearray(ap_block)
         self._staged: Dict[int, int] = {}
 
@@ -120,12 +121,14 @@ class Memory:
     def get(self, address: int) -> int:
         if address == Ram.BOSS_FLAG:
             return self._boss
+        if address == Ram.DIFFICULTY:
+            return self._difficulty
         cell, offset = self._cell(address)
         return cell[offset]
 
     def set(self, address: int, value: int) -> None:
-        if address == Ram.BOSS_FLAG:
-            raise KeyError("the boss flag is read only")
+        if address in (Ram.BOSS_FLAG, Ram.DIFFICULTY):
+            raise KeyError(f"${address:06X} is read only")
         value &= 0xFF
         cell, offset = self._cell(address)
         if cell[offset] != value:
@@ -351,7 +354,9 @@ class Tracker:
     @staticmethod
     def tracker_counts(mem: Memory, items: List[int], known: Set[int]) -> None:
         # The in-game Tracker's numbers for the current Stage, every poll (paused too), from the server's checks.
-        block = TrackerData.tracker_bytes(mem.get(Ram.STAGE_INDEX), known, items.count(EMBLEM_ID))
+        # Off Hard, the Hard-only Locations the player can't reach are left out of the counts.
+        hard = mem.get(Ram.DIFFICULTY) == Ram.DIFFICULTY_HARD
+        block = TrackerData.tracker_bytes(mem.get(Ram.STAGE_INDEX), known, items.count(EMBLEM_ID), hard)
         for offset, value in enumerate(block):
             mem.set(Ram.AP_TRACKER + offset, value)
 
@@ -525,6 +530,7 @@ class MagicalQuestSNIClient(SNIClient):
             self.items_synced = False
             self.slot_data_checked = False
         ctx.rom = identity
+        gui.attach(ctx)
         return True
 
     def on_package(self, ctx, cmd: str, args: dict) -> None:
@@ -598,7 +604,8 @@ class MagicalQuestSNIClient(SNIClient):
         block = await snes_read(ctx, Ram.wram(BLOCK_BASE), BLOCK_LENGTH)
         boss = await snes_read(ctx, Ram.wram(Ram.BOSS_FLAG), 1)
         ap_block = await snes_read(ctx, Ram.wram(Ram.AP_BLOCK), Ram.AP_BLOCK_SIZE)
-        if block is None or boss is None or ap_block is None:
+        difficulty = await snes_read(ctx, Ram.wram(Ram.DIFFICULTY), 1)
+        if block is None or boss is None or ap_block is None or difficulty is None:
             return
         if not self.slot_data_checked:
             self.check_slot_data()
@@ -610,7 +617,7 @@ class MagicalQuestSNIClient(SNIClient):
         self.tracker.store_hints = bool((self.slot_data or {}).get("store_hints", True))
         self.tracker.item_messages = self.messages_mode()
         self.tracker.describe = lambda index: self.describe_received(ctx, index)
-        memory = Memory(block, boss[0], ap_block)
+        memory = Memory(block, boss[0], ap_block, difficulty[0])
         items = [network_item.item for network_item in ctx.items_received]
         known = set(ctx.locations_checked) | set(ctx.checked_locations)
         result = self.tracker.tick(memory, items, known)
@@ -642,6 +649,7 @@ class MagicalQuestSNIClient(SNIClient):
             await ctx.send_msgs([{"cmd": "StatusUpdate", "status": ClientStatus.CLIENT_GOAL},
                                  {"cmd": "Say", "text": GOAL_TEXT}]) # the Say shows the flavor text in the server log
             ctx.finished_game = True
+        gui.refresh(ctx, self.slot_data)
 
 
 
