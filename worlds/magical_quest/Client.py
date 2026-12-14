@@ -505,6 +505,7 @@ class MagicalQuestSNIClient(SNIClient):
         self.slot_data_checked = False
         self.item_messages: Optional[str] = None    # read from host.yaml on the first poll (Messages.MODES)
         self.levels_requested = False               # Get + SetNotify sent for the Levels played key
+        self.identity: Optional[bytes] = None        # the last ROM validated (ctx.rom is cleared on every SNES drop)
 
     async def validate_rom(self, ctx) -> bool:
         from SNIClient import snes_read
@@ -523,12 +524,16 @@ class MagicalQuestSNIClient(SNIClient):
         if processor is not None and "item_messages" not in processor.commands:
             processor.commands["item_messages"] = cmd_item_messages
 
-        if ctx.rom != identity:
+        # Compare with the last ROM this handler saw, not ctx.rom: SNIClient sets ctx.rom to None whenever the SNES
+        # connection drops, and resetting here then waited for a ReceivedItems the server never resends, so after
+        # an emulator restart or /snes no items were applied and no checks were sent until a server reconnect.
+        if self.identity != identity:
             health = await snes_read(ctx, Ram.ROM_START + RomData.MAX_HEALTH_TABLE_OFFSET, 1)
             self.tracker = Tracker(health[0] if health else 3)
             self.levels_requested = False
             self.items_synced = False
             self.slot_data_checked = False
+        self.identity = identity
         ctx.rom = identity
         gui.attach(ctx)
         return True
@@ -649,7 +654,7 @@ class MagicalQuestSNIClient(SNIClient):
             await ctx.send_msgs([{"cmd": "StatusUpdate", "status": ClientStatus.CLIENT_GOAL},
                                  {"cmd": "Say", "text": GOAL_TEXT}]) # the Say shows the flavor text in the server log
             ctx.finished_game = True
-        gui.refresh(ctx, self.slot_data)
+        gui.refresh(ctx, self.slot_data, difficulty[0] == Ram.DIFFICULTY_HARD)
 
 
 

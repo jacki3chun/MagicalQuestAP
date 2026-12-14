@@ -1,6 +1,6 @@
 import unittest
 
-from .. import Ram, TrackerData
+from .. import Ram, TrackerData, gui, tracker_logic
 from ..Client import BLOCK_LENGTH, Memory, Tracker
 from ..data import locations_data as data
 from ..data.items_data import STARTING_ID
@@ -58,6 +58,33 @@ class TestHardOnlyTrackerCounts(unittest.TestCase):
                 self.assertEqual(total, expected[2 + 2 * BOX])
         with self.assertRaises(KeyError):
             Memory(bytes(BLOCK_LENGTH), 0, bytes(Ram.AP_BLOCK_SIZE), 1).set(Ram.DIFFICULTY, 3)
+
+
+class TestHardOnlyPanel(unittest.TestCase):
+    """The SNI Client panel follows the same rule as the in-game Tracker."""
+
+    def setUp(self) -> None:
+        self.statuses = tracker_logic.location_statuses([], False, True)
+        self.hard_only = {s.location_id for s in self.statuses if s.hard_only}
+        self.assertTrue(self.hard_only)
+
+    def test_treetops_total_drops_off_hard(self) -> None:
+        on_hard = gui.stage_rows(gui.visible_statuses(self.statuses, set(), True), set(), None)
+        off_hard = gui.stage_rows(gui.visible_statuses(self.statuses, set(), False), set(), None)
+        self.assertEqual(on_hard["Treetops"][1] - off_hard["Treetops"][1], 1)
+        for stage in on_hard:
+            if stage != "Treetops":
+                self.assertEqual(on_hard[stage], off_hard[stage])
+
+    def test_hard_only_not_listed_as_remaining_off_hard(self) -> None:
+        lines = gui.remaining_lines(gui.visible_statuses(self.statuses, set(), False), "Treetops", set(), None)
+        self.assertFalse(any("Hard difficulty only" in line for line in lines))
+        lines = gui.remaining_lines(gui.visible_statuses(self.statuses, set(), True), "Treetops", set(), None)
+        self.assertTrue(any("Hard difficulty only" in line for line in lines))
+
+    def test_checked_hard_only_still_counts_off_hard(self) -> None:
+        visible = gui.visible_statuses(self.statuses, self.hard_only, False)
+        self.assertTrue(self.hard_only <= {s.location_id for s in visible})
 
 
 if __name__ == "__main__":

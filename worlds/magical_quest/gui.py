@@ -76,12 +76,22 @@ def attach(ctx) -> None:
         ctx._mq_panel = False
 
 
-def refresh(ctx, slot_data: Optional[dict]) -> None:
+def visible_statuses(statuses: List[tracker_logic.LocationStatus], checked: set,
+                     hard: bool) -> List[tracker_logic.LocationStatus]:
+    """Off Hard, the unchecked Hard-only Locations (Treetops 1-2 Box B) can't be reached: leave them out, like the
+    in-game Tracker does. Once checked (collect, co-op) they count again."""
+    if hard:
+        return list(statuses)
+    return [s for s in statuses if not s.hard_only or s.location_id in checked]
+
+
+def refresh(ctx, slot_data: Optional[dict], hard: bool = True) -> None:
+    """hard: the game is on Hard difficulty (read from RAM by the client)."""
     panel = getattr(ctx, "_mq_panel", None)
     if not panel:
         return
     try:
-        panel.update(slot_data or {})
+        panel.update(slot_data or {}, hard)
     except Exception:
         logger.debug("Magical Quest tracker panel could not be updated", exc_info=True)
 
@@ -184,20 +194,22 @@ def _build(ctx, ui) -> Any:
             for line in remaining_lines(self.statuses, stage, self.checked, self.existing):
                 logger.info(line)
 
-        def update(self, slot_data: dict) -> None:
+        def update(self, slot_data: dict, hard: bool = True) -> None:
             names = [ctx.item_names.lookup_in_game(item.item) for item in ctx.items_received]
             checked = set(ctx.checked_locations or ()) | set(getattr(ctx, "locations_checked", ()) or ())
-            signature = (len(names), len(checked), id(slot_data), bool(ctx.finished_game))
+            signature = (len(names), len(checked), id(slot_data), bool(ctx.finished_game), hard)
             if signature == self.signature:
                 return
             self.signature = signature
             progressive = bool(slot_data.get("progressive_costumes"))
             skater = bool(slot_data.get("skater_requires_costume", True))
             counts = Counter(names)
-            self.statuses = tracker_logic.location_statuses(names, progressive, skater)
+            all_statuses = tracker_logic.location_statuses(names, progressive, skater)
+            self.statuses = visible_statuses(all_statuses, checked, hard)
             self.checked = checked
             server = getattr(ctx, "server_locations", None)
-            self.existing = set(server) if server else None
+            hidden = {s.location_id for s in all_statuses} - {s.location_id for s in self.statuses}
+            self.existing = (set(server) - hidden) if server else None
 
             for stage, tile in self.fragment_tiles.items():
                 tile.set_state(counts[gates.STAGE_ENTRY[stage]] > 0)
